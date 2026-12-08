@@ -1,0 +1,9 @@
+build/
+build-test/
+.vs/
+*.user
+*.log
+snapshots/
+PbBassControl2.vst3.zip
+shots/
+shots-*/
