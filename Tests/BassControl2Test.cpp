@@ -126,7 +126,11 @@ namespace
 
 /** Anzeige: Kurven und Spektrum gegen den DSP. Eigene Funktion (nicht inline), damit der Stapelrahmen von main()
     nicht weiter wächst - dort liegen schon viele DSPs. */
+#ifdef _MSC_VER
 static __declspec(noinline) void displayChecks (pbtest::Report& r, double sr)
+#else
+__attribute__ ((noinline)) static void displayChecks (pbtest::Report& r, double sr)
+#endif
 {
     {
         // Anzeige: Kurven der Module entsprechen dem DSP
