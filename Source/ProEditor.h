@@ -13,6 +13,7 @@
 #include "BassControl2Dsp.h"
 #include "BassCurves.h"
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace bc2ui
@@ -216,18 +217,27 @@ namespace bc2ui
             dsp = &source;
             smoother.reset();
             pull();
-            capture (true);
+            capture (0.0, true);
             staticView = true;
         }
 
         void update()
         {
             if (! staticView)
-            {
                 pull();
-                capture (false);
-            }
-            repaint();
+            // nur was sich bewegt: Pitch History und Mini-Anzeigen (das Spektrum zeichnet der Bildtakt); ein volles
+            // repaint() würde jedes Mal auch alle Regler darüber neu zeichnen
+            repaint (14, 194, 284, 92);
+            repaint (0, 336, getWidth(), 54);
+        }
+
+        /** Je Bild: nur das Spektrum (dt = Sekunden seit dem letzten). */
+        void advance (double dt)
+        {
+            if (staticView)
+                return;
+            capture (dt, false);
+            repaint (0, 0, getWidth(), 168);
         }
 
         BassControl2Dsp::Frame latest() const { return history[(size_t) ((head + historySize - 1) % historySize)]; }
@@ -276,11 +286,13 @@ namespace bc2ui
         void paint (juce::Graphics& g) override
         {
             const auto& look = pro::lookOf (*this);
-            paintSpectrum (g, look);
-            paintHistory (g, look);
+            const auto visible = [&g] (int y, int h) { return g.clipRegionIntersects ({ 0, y, 100000, h }); };
+            if (visible (0, 168))    paintSpectrum (g, look);
+            if (visible (194, 92))   paintHistory (g, look);
             paintFrame (g, look);
-            for (int i = 0; i < 6; ++i)
-                paintModule (g, look, (Mod) i);
+            if (visible (336, 54))
+                for (int i = 0; i < 6; ++i)
+                    paintModule (g, look, (Mod) i);
         }
 
     private:
@@ -342,17 +354,17 @@ namespace bc2ui
             const double binHz = bc2curves::Spectrum::binHz (sampleRate);
             const auto pathOf = [&] (const std::vector<float>& db, Path& outline)
             {
+                std::vector<float> levels, scratch;
+                for (float x = geo::X0; x <= geo::X1 + 0.5f; x += 2.0f)
+                    levels.push_back (bc2curves::levelAt (db, geo::hzAt (x - 1.0f), geo::hzAt (x + 1.0f), binHz));
+                pb::smooth::gaussian (levels, 2.2f, scratch);
+                std::vector<Point<float>> pts;
+                for (size_t i = 0; i < levels.size(); ++i)
+                    pts.push_back ({ geo::X0 + 2.0f * (float) i, jlimit (24.0f, 132.0f, geo::specY (levels[i])) });
+                pb::smooth::addCurve (outline, pts);
                 Path fill;
                 fill.startNewSubPath (geo::X0, 132.0f);
-                bool first = true;
-                for (float x = geo::X0; x <= geo::X1 + 0.5f; x += 2.0f)
-                {
-                    const float y = jlimit (24.0f, 132.0f, geo::specY (bc2curves::levelAt (db, geo::hzAt (x - 1.0f), geo::hzAt (x + 1.0f), binHz)));
-                    fill.lineTo (x, y);
-                    if (first) outline.startNewSubPath (x, y);
-                    else       outline.lineTo (x, y);
-                    first = false;
-                }
+                pb::smooth::addCurve (fill, pts, false);
                 fill.lineTo (geo::X1, 132.0f);
                 fill.closeSubPath();
                 return fill;
@@ -366,12 +378,12 @@ namespace bc2ui
                 g.setColour (grey.withAlpha (look.dark ? 0.10f : 0.08f));
                 g.fillPath (origFill);
                 g.setColour (grey.withAlpha (0.45f));
-                g.strokePath (origLine, PathStrokeType (1.2f));
+                g.strokePath (origLine, PathStrokeType (1.2f, PathStrokeType::curved, PathStrokeType::rounded));
                 const auto addFill = pathOf (addDb, addLine);
                 g.setColour (look.A (look.dark ? 0.30f : 0.22f));
                 g.fillPath (addFill);
                 g.setColour (acc);
-                g.strokePath (addLine, PathStrokeType (1.6f));
+                g.strokePath (addLine, PathStrokeType (1.6f, PathStrokeType::curved, PathStrokeType::rounded));
             }
 
             // Grundton (gestrichelt, muted) und Sub (Akzent) mit Chips
@@ -733,26 +745,27 @@ namespace bc2ui
             }
         }
 
-        void capture (bool instant)
+        void capture (double dt, bool instant)
         {
             sampleRate = dsp->getSampleRate() > 0.0 ? dsp->getSampleRate() : 48000.0;
             const int end = dsp->ringWrite.load (std::memory_order_acquire);
             analyser.analyse (dsp->ringDry.data(), BassControl2Dsp::ringSize, end, fresh);
-            smoothInto (dryDb, instant);
+            smoothInto (dryDb, dt, instant);
             analyser.analyse (dsp->ringAdd.data(), BassControl2Dsp::ringSize, end, fresh);
-            smoothInto (addDb, instant);
+            smoothInto (addDb, dt, instant);
         }
 
-        void smoothInto (std::vector<float>& shown, bool instant)
+        void smoothInto (std::vector<float>& shown, double dt, bool instant)
         {
             if (instant || shown.size() != fresh.size())
             {
                 shown = fresh;
                 return;
             }
-            // Anstieg sofort, Abfall ~300 ms (30 Hz Takt: 2,4 dB je Takt = 72 dB in 0,3 s ... ruhiger: 1,2 dB)
+            // Anstieg schnell, Abfall ruhig, unabhängig von der Bildrate
+            const float up = pb::smooth::approach (dt, 25.0f), down = pb::smooth::approach (dt, 250.0f);
             for (size_t k = 0; k < shown.size(); ++k)
-                shown[k] = fresh[k] > shown[k] ? fresh[k] : juce::jmax (fresh[k], shown[k] - 1.2f);
+                shown[k] += (fresh[k] - shown[k]) * (fresh[k] > shown[k] ? up : down);
         }
 
         static constexpr int historySize = 800;   // 4 s à 5 ms
@@ -788,6 +801,7 @@ namespace bc2ui
             layoutContent();
             tick();
             start();
+            clock = std::make_unique<pb::smooth::FrameClock> (scope, [this] (double dt) { scope.advance (dt); });
         }
 
     protected:
@@ -962,5 +976,6 @@ namespace bc2ui
         std::vector<std::unique_ptr<juce::Component>> owned;
         std::vector<std::function<void()>> placers;
         std::vector<Module> modules;
+        std::unique_ptr<pb::smooth::FrameClock> clock;   // zuletzt: wird zuerst gelöscht
     };
 }

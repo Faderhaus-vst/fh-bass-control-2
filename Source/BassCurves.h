@@ -5,6 +5,7 @@
 
 #include <juce_dsp/juce_dsp.h>
 #include "BassControl2Dsp.h"
+#include "FhSmooth.h"
 #include <complex>
 #include <vector>
 
@@ -149,24 +150,13 @@ namespace bc2curves
         float norm = 1.0f;
     };
 
-    /** Pegel bei Frequenz f aus einem Spektrum (Bins in dB): zwischen Bins interpoliert, über mehrere Bins der Höchstwert. */
+    /** Pegel bei Frequenz f aus einem Spektrum (Bins in dB): in den Tiefen eine weiche Kurve, über mehrere Bins der Höchstwert. */
     inline float levelAt (const std::vector<float>& db, double fLo, double fHi, double binHz)
     {
         if (db.empty())
             return -120.0f;
-        const double a = fLo / binHz, b = fHi / binHz;
-        const int last = (int) db.size() - 1;
-        if (b - a < 1.0)
-        {
-            const double c = juce::jlimit (0.0, (double) last, 0.5 * (a + b));
-            const int i = juce::jmin (last - 1, (int) c);
-            const float t = (float) (c - i);
-            return db[(size_t) i] + t * (db[(size_t) i + 1] - db[(size_t) i]);
-        }
-        float m = -200.0f;
-        for (int i = juce::jlimit (0, last, (int) std::ceil (a)); i <= juce::jlimit (0, last, (int) b); ++i)
-            m = juce::jmax (m, db[(size_t) i]);
-        return m;
+        const float a = (float) (fLo / binHz), b = (float) (fHi / binHz);
+        return pb::smooth::peakAt (db.data(), (int) db.size(), 0.5f * (a + b), a, b);
     }
     //==============================================================================
     /** Ruhige Tonhöhe nur für die Anzeige (der Klang nutzt weiter die schnelle Tonhöhe des DSP):
