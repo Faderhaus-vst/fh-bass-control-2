@@ -102,6 +102,15 @@ namespace bc2ui
 
         void paint (juce::Graphics& g) override { g.fillAll (root.look.tokens().bgBottom); }
 
+        /** Strg+S/Cmd+S: Preset speichern wie das Speichern-Symbol der Kapsel. */
+        bool keyPressed (const juce::KeyPress& key) override
+        {
+            if (! pro::isSaveShortcut (key))
+                return false;
+            root.header.presets.save();
+            return true;
+        }
+
     protected:
         /** Inhalt neu anordnen (nach Sprachwechsel). */
         virtual void layoutContent() {}
@@ -111,6 +120,7 @@ namespace bc2ui
         /** Erst aufrufen, wenn die Unterklasse fertig gebaut ist (Timer ruft tick()). */
         void start()
         {
+            setWantsKeyboardFocus (true);   // Strg+S: Klicks holen den Fokus hierher, Tasten aus Kindern steigen auf
             timerCallback();
             startTimerHz (30);
         }
